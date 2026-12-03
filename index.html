@@ -197,6 +197,19 @@
                     <i class="themeToggleIcon fa-solid fa-moon pointer-events-none"></i>
                 </button>
             </div>
+
+            <!-- Foto do usuário (canto superior direito) -->
+            <div class="relative shrink-0 ml-2">
+                <button type="button" id="headerPhotoBtn" onclick="onHeaderPhotoClick(event)" title="Adicionar foto" class="w-10 h-10 rounded-full overflow-hidden border border-gray-200 bg-gray-100 text-gray-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-all">
+                    <img id="headerPhotoImg" alt="Foto" class="hidden w-full h-full object-cover pointer-events-none">
+                    <i id="headerPhotoIcon" class="fa-solid fa-camera pointer-events-none"></i>
+                </button>
+                <div id="headerPhotoMenu" class="hidden absolute right-0 top-full mt-1 w-36 bg-white border border-gray-200 rounded-md shadow-xl py-1 text-sm z-50">
+                    <button type="button" onclick="pickHeaderPhoto()" class="w-full text-left px-3 py-2 text-gray-700 hover:bg-gray-100 cursor-pointer"><i class="fa-solid fa-image mr-2 text-gray-400"></i>Trocar foto</button>
+                    <button type="button" onclick="removeHeaderPhoto()" class="w-full text-left px-3 py-2 text-red-600 hover:bg-gray-100 cursor-pointer"><i class="fa-solid fa-trash mr-2"></i>Remover foto</button>
+                </div>
+                <input type="file" id="headerPhotoInput" accept="image/*" class="hidden">
+            </div>
         </div>
 
         <!-- Linha de Pesquisa e Botões Mobile -->
@@ -3781,6 +3794,87 @@ function toggleTheme() {
     applyTheme(dark);
 }
 applyTheme(document.documentElement.classList.contains('dark'));
+</script>
+<script>
+// ===== Foto do usuário no cabeçalho (redimensionada automaticamente) =====
+(function () {
+    var KEY = 'local_header_photo';
+    var MAX = 256; // lado maior, em pixels
+
+    function show(dataUrl) {
+        var img = document.getElementById('headerPhotoImg');
+        var ico = document.getElementById('headerPhotoIcon');
+        var btn = document.getElementById('headerPhotoBtn');
+        if (!img) return;
+        if (dataUrl) {
+            img.src = dataUrl; img.classList.remove('hidden'); ico.classList.add('hidden');
+            btn.title = 'Foto';
+        } else {
+            img.removeAttribute('src'); img.classList.add('hidden'); ico.classList.remove('hidden');
+            btn.title = 'Adicionar foto';
+        }
+    }
+
+    function closeMenu() { var m = document.getElementById('headerPhotoMenu'); if (m) m.classList.add('hidden'); }
+
+    window.pickHeaderPhoto = function () {
+        closeMenu();
+        var inp = document.getElementById('headerPhotoInput');
+        inp.value = '';
+        inp.click();
+    };
+
+    window.onHeaderPhotoClick = function (e) {
+        e.stopPropagation();
+        var has = false;
+        try { has = !!localStorage.getItem(KEY); } catch (err) {}
+        if (!has) { window.pickHeaderPhoto(); return; }
+        document.getElementById('headerPhotoMenu').classList.toggle('hidden');
+    };
+
+    window.removeHeaderPhoto = function () {
+        closeMenu();
+        try { localStorage.removeItem(KEY); } catch (e) {}
+        show('');
+    };
+
+    function resizeImage(file, cb) {
+        var url = URL.createObjectURL(file);
+        var im = new Image();
+        im.onload = function () {
+            var w = im.naturalWidth, h = im.naturalHeight;
+            var scale = Math.min(1, MAX / Math.max(w, h));
+            var cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+            var c = document.createElement('canvas');
+            c.width = cw; c.height = ch;
+            c.getContext('2d').drawImage(im, 0, 0, cw, ch);
+            URL.revokeObjectURL(url);
+            var out = /png|gif|webp|svg/i.test(file.type) ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.85);
+            cb(out);
+        };
+        im.onerror = function () { URL.revokeObjectURL(url); cb(null); };
+        im.src = url;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        try { show(localStorage.getItem(KEY) || ''); } catch (e) {}
+        var inp = document.getElementById('headerPhotoInput');
+        if (inp) inp.addEventListener('change', function () {
+            var f = inp.files && inp.files[0];
+            if (!f) return;
+            resizeImage(f, function (data) {
+                if (!data) { alert('Não foi possível ler essa imagem.'); return; }
+                try { localStorage.setItem(KEY, data); } catch (e) {}
+                show(data);
+            });
+        });
+        document.addEventListener('click', closeMenu);
+    });
+    // caso o DOM já esteja pronto
+    if (document.readyState !== 'loading') {
+        try { show(localStorage.getItem(KEY) || ''); } catch (e) {}
+    }
+})();
 </script>
 </body>
 </html>
