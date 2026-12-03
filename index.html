@@ -3043,24 +3043,30 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function deleteCategoryPrompt(catName) {
+            const sameCat = it => String(it.category || 'Geral').trim().toLowerCase() === String(catName).trim().toLowerCase();
+            const n = htmlFiles.filter(sameCat).length;
             askConfirm({
-                title: `Remover a categoria "${catName}"?`,
-                message: `A categoria "${catName}" e suas subcategorias serão removidas.`,
-                note: moveNote(htmlFiles.filter(it => (it.category || 'Geral').trim() === catName).length, 'Geral'),
-                confirmText: 'Remover'
+                title: `Excluir a categoria "${catName}"?`,
+                message: `A categoria "${catName}", todas as suas subcategorias e sub-subcategorias serão excluídas.`,
+                note: n === 0 ? 'Não há links dentro dela.' : (n === 1 ? 'O 1 link dentro dela será excluído permanentemente.' : `Os ${n} links dentro dela serão excluídos permanentemente.`) + ' Esta ação não pode ser desfeita.',
+                confirmText: 'Excluir tudo'
             }, () => {
+                // Exclui os atalhos da categoria (registrando para não voltarem de outros aparelhos)
                 htmlFiles.forEach(item => {
-                    if ((item.category || 'Geral').trim() === catName) {
-                        item.category = 'Geral';
-                        item.subcategory = '';
-                        item.subsubcategory = '';
+                    if (sameCat(item) && item.id) {
+                        rememberDeleted(item);
+                        deletedShortcutIds.add(item.id);
                     }
                 });
-                delete categoryCustomizations[catName];
+                htmlFiles = htmlFiles.filter(item => !sameCat(item));
+                // Exclui a categoria com subcategorias, sub-subcategorias e configurações de exibição
+                Object.keys(categoryCustomizations).forEach(k => {
+                    if (String(k).trim().toLowerCase() === String(catName).trim().toLowerCase()) delete categoryCustomizations[k];
+                });
                 removeScopeKeys(catName);
-                queueOp({ t: 'catdel', de: catName });
+                queueOp({ t: 'catpurge', de: catName });
                 addDeletedCategoryName(catName);
-                if (currentCategory === catName) {
+                if (String(currentCategory || '').trim().toLowerCase() === String(catName).trim().toLowerCase()) {
                     currentCategory = 'all';
                     currentSubcategory = null;
                     currentSubsubcategory = null;
