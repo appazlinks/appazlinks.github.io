@@ -1096,6 +1096,7 @@ async function shrinkBigIcons() {
                 }
                 if (!res || !res.ok) res = await fetchWithTimeout(getUrl);
                 const data = await res.json();
+                try { if (window.__azHandlePhoto) window.__azHandlePhoto(data); } catch (ePh) {}
                 
                 if (data.status === "success" && !pendingPush && versionAtStart === localVersion) {
                     let changed = false;
@@ -3796,10 +3797,18 @@ function toggleTheme() {
 applyTheme(document.documentElement.classList.contains('dark'));
 </script>
 <script>
-// ===== Foto do usuário no cabeçalho (redimensionada automaticamente) =====
+// ===== Foto do usuário no cabeçalho (redimensionada automaticamente e sincronizada com a planilha) =====
 (function () {
     var KEY = 'local_header_photo';
-    var MAX = 256; // lado maior, em pixels
+    var PENDING = 'local_header_photo_pending';
+    var REMOVED = '__removida__';
+    var MAX = 256;        // lado maior, em pixels
+    var MAX_CHARS = 45000; // limite de uma célula da planilha (50.000)
+
+    function getLocal() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
+    function setLocal(v) { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (e) {} }
+    function isPending() { try { return localStorage.getItem(PENDING) === '1'; } catch (e) { return false; } }
+    function setPending(f) { try { if (f) localStorage.setItem(PENDING, '1'); else localStorage.removeItem(PENDING); } catch (e) {} }
 
     function show(dataUrl) {
         var img = document.getElementById('headerPhotoImg');
@@ -3817,6 +3826,44 @@ applyTheme(document.documentElement.classList.contains('dark'));
 
     function closeMenu() { var m = document.getElementById('headerPhotoMenu'); if (m) m.classList.add('hidden'); }
 
+    // Envia a foto (ou a remoção) para a planilha; se estiver sem internet, fica pendente e vai na próxima sincronização
+    async function uploadPhoto() {
+        try {
+            if (typeof isSyncConfigured !== 'function' || !isSyncConfigured() || !navigator.onLine) return;
+            var local = getLocal();
+            var body = JSON.stringify({ acao: 'foto', planilha: (typeof APPS_SCRIPT_PLANILHA !== 'undefined' ? APPS_SCRIPT_PLANILHA : ''), foto: local || REMOVED });
+            var ok = false;
+            try {
+                var resp = await fetch(APPS_SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body });
+                var j = await resp.json();
+                ok = !!(j && j.status === 'success');
+            } catch (e1) {
+                await fetch(APPS_SCRIPT_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body });
+                ok = true;
+            }
+            if (ok) setPending(false);
+        } catch (e) { /* continua pendente */ }
+    }
+
+    // Chamado a cada leitura da planilha (dentro de syncFromGoogleSheets)
+    window.__azHandlePhoto = function (data) {
+        try {
+            if (!data || data.status !== 'success' || typeof data.foto === 'undefined') return; // code.gs antigo: não mexe
+            var remote = String(data.foto || '');
+            var local = getLocal();
+            if (isPending()) { uploadPhoto(); return; }          // alteração feita aqui ainda não enviada: vale a daqui
+            if (remote === REMOVED) {                              // removida em outro aparelho
+                if (local) { setLocal(''); show(''); }
+                return;
+            }
+            if (remote) {
+                if (remote !== local) { setLocal(remote); show(remote); }
+                return;
+            }
+            if (local) { setPending(true); uploadPhoto(); }        // planilha sem foto e este aparelho tem: envia
+        } catch (e) {}
+    };
+
     window.pickHeaderPhoto = function () {
         closeMenu();
         var inp = document.getElementById('headerPhotoInput');
@@ -3826,54 +3873,60 @@ applyTheme(document.documentElement.classList.contains('dark'));
 
     window.onHeaderPhotoClick = function (e) {
         e.stopPropagation();
-        var has = false;
-        try { has = !!localStorage.getItem(KEY); } catch (err) {}
-        if (!has) { window.pickHeaderPhoto(); return; }
+        if (!getLocal()) { window.pickHeaderPhoto(); return; }
         document.getElementById('headerPhotoMenu').classList.toggle('hidden');
     };
 
     window.removeHeaderPhoto = function () {
         closeMenu();
-        try { localStorage.removeItem(KEY); } catch (e) {}
+        setLocal('');
         show('');
+        setPending(true);
+        uploadPhoto();
     };
 
+    // Reduz a imagem (lado maior até 256 px) e garante que caiba na célula da planilha
     function resizeImage(file, cb) {
         var url = URL.createObjectURL(file);
         var im = new Image();
         im.onload = function () {
             var w = im.naturalWidth, h = im.naturalHeight;
             var scale = Math.min(1, MAX / Math.max(w, h));
-            var cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
-            var c = document.createElement('canvas');
-            c.width = cw; c.height = ch;
-            c.getContext('2d').drawImage(im, 0, 0, cw, ch);
+            var quality = 0.85, out = '';
+            for (var i = 0; i < 6; i++) {
+                var cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+                var c = document.createElement('canvas');
+                c.width = cw; c.height = ch;
+                var ctx = c.getContext('2d');
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch);
+                ctx.drawImage(im, 0, 0, cw, ch);
+                out = c.toDataURL('image/jpeg', quality);
+                if (out.length <= MAX_CHARS) break;
+                scale *= 0.8; quality = Math.max(0.6, quality - 0.05);
+            }
             URL.revokeObjectURL(url);
-            var out = /png|gif|webp|svg/i.test(file.type) ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.85);
-            cb(out);
+            cb(out.length <= MAX_CHARS ? out : null);
         };
         im.onerror = function () { URL.revokeObjectURL(url); cb(null); };
         im.src = url;
     }
 
     document.addEventListener('DOMContentLoaded', function () {
-        try { show(localStorage.getItem(KEY) || ''); } catch (e) {}
+        show(getLocal());
         var inp = document.getElementById('headerPhotoInput');
         if (inp) inp.addEventListener('change', function () {
             var f = inp.files && inp.files[0];
             if (!f) return;
             resizeImage(f, function (data) {
                 if (!data) { alert('Não foi possível ler essa imagem.'); return; }
-                try { localStorage.setItem(KEY, data); } catch (e) {}
+                setLocal(data);
                 show(data);
+                setPending(true);
+                uploadPhoto();
             });
         });
         document.addEventListener('click', closeMenu);
     });
-    // caso o DOM já esteja pronto
-    if (document.readyState !== 'loading') {
-        try { show(localStorage.getItem(KEY) || ''); } catch (e) {}
-    }
 })();
 </script>
 </body>
