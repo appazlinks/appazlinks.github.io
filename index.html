@@ -895,6 +895,11 @@ function normalizeUrl(value) {
         let localDbPromise = null;
         let pendingPush = false;
         let localVersion = 0;
+        // Renomear/mover/excluir categorias, subcategorias e sub-subcategorias também é enviado como "operação" à planilha,
+        // para ela atualizar TODAS as linhas (inclusive atalhos que não estão carregados neste aparelho).
+        let pendingOps = (function () { try { return JSON.parse(localStorage.getItem('local_pending_ops') || '[]') || []; } catch (e) { return []; } })();
+        function savePendingOps() { try { localStorage.setItem('local_pending_ops', JSON.stringify(pendingOps)); } catch (e) {} }
+        function queueOp(op) { pendingOps.push(op); savePendingOps(); }
         let deletedShortcutIds = new Set();
         let deletedShortcutInfo = {}; // título/categoria dos excluídos, para o registro na aba Excluidos
         function rememberDeleted(it) {
@@ -1033,9 +1038,11 @@ async function shrinkBigIcons() {
             beginSync();
             try { await shrinkBigIcons(); } catch (e) {}
             const versionAtStart = localVersion;
+            const opsSent = pendingOps.length;
             try {
                 const payload = JSON.stringify({ 
                     shortcuts: htmlFiles, 
+                    ops: pendingOps.slice(0, opsSent),
                     categories: categoryCustomizations,
                     deletedIds: Array.from(deletedShortcutIds),
                     deletedInfo: Object.values(deletedShortcutInfo),
@@ -1053,6 +1060,7 @@ async function shrinkBigIcons() {
                     await fetchWithTimeout(APPS_SCRIPT_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: payload });
                     enviado = true;
                 }
+                if (enviado && opsSent) { pendingOps = pendingOps.slice(opsSent); savePendingOps(); }
                 if (enviado && versionAtStart === localVersion) {
                     pendingPush = false;
                     idbSetMany({ dirty: 'false', shortcuts: persistShortcuts(false) });
@@ -2316,6 +2324,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 );
             }
 
+            queueOp({ t: 'submove', cat: catName, de: subToMove, dest: newDestinationParent });
+
             // Configurações de exibição: a pasta movida vira sub-subcategoria do destino
             (function () {
                 const oldK = buildScopeKey(catName, subToMove);
@@ -2370,6 +2380,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                     });
                     moveScopeKeys(buildScopeKey(catName, parentSub, oldSub), buildScopeKey(catName, parentSub, newSub));
+                    if (oldSub.toLowerCase() !== newSub.toLowerCase() || oldSub !== newSub) queueOp({ t: 'subsub', cat: catName, sub: parentSub, de: oldSub, para: newSub });
                     children = children.filter(s => s.toLowerCase() !== oldSub.toLowerCase());
                     if (!children.some(s => s.toLowerCase() === newSub.toLowerCase())) children.push(newSub);
                     if (currentSubsubcategory && currentSubsubcategory.toLowerCase() === oldSub.toLowerCase()) {
@@ -2396,6 +2407,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                     });
                     moveScopeKeys(buildScopeKey(catName, oldSub), buildScopeKey(catName, newSub));
+                    if (oldSub !== newSub) queueOp({ t: 'sub', cat: catName, de: oldSub, para: newSub });
                     subs = subs.filter(s => s.toLowerCase() !== oldSub.toLowerCase());
                     if (!subs.some(s => s.toLowerCase() === newSub.toLowerCase())) subs.push(newSub);
 
@@ -2404,14 +2416,23 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (oldKey) {
                         const existingChildren = categoryCustomizations[catName].subsubcategories[oldKey] || [];
                         delete categoryCustomizations[catName].subsubcategories[oldKey];
-                        categoryCustomizations[catName].subsubcategories[newSub] = existingChildren;
+                        // se já existe uma subcategoria com o novo nome, junta as sub-subcategorias em vez de sobrescrever
+                        const newKeyExisting = Object.keys(categoryCustomizations[catName].subsubcategories).find(k => k.toLowerCase() === newSub.toLowerCase());
+                        if (newKeyExisting) {
+                            const cur = categoryCustomizations[catName].subsubcategories[newKeyExisting] || [];
+                            existingChildren.forEach(ch => { if (!cur.some(x => x.toLowerCase() === String(ch).toLowerCase())) cur.push(ch); });
+                            categoryCustomizations[catName].subsubcategories[newKeyExisting] = cur;
+                        } else {
+                            categoryCustomizations[catName].subsubcategories[newSub] = existingChildren;
+                        }
                     }
 
                     if (categoryCustomizations[catName].subcatCustom) {
                         const targetOld = oldSub.trim().toLowerCase();
                         const foundKey = Object.keys(categoryCustomizations[catName].subcatCustom).find(k => k.trim().toLowerCase() === targetOld);
                         if (foundKey) {
-                            categoryCustomizations[catName].subcatCustom[newSub] = categoryCustomizations[catName].subcatCustom[foundKey];
+                            const hasNew = Object.keys(categoryCustomizations[catName].subcatCustom).some(k => k !== foundKey && k.trim().toLowerCase() === newSub.toLowerCase());
+                            if (!hasNew) categoryCustomizations[catName].subcatCustom[newSub] = categoryCustomizations[catName].subcatCustom[foundKey];
                             delete categoryCustomizations[catName].subcatCustom[foundKey];
                         }
                     }
@@ -2491,6 +2512,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                     });
                     removeScopeKeys(buildScopeKey(catName, parentSubName, subName));
+                    queueOp({ t: 'subsubdel', cat: catName, sub: parentSubName, de: subName });
                     if (categoryCustomizations[catName] && categoryCustomizations[catName].subsubcategories) {
                         const parentKey = Object.keys(categoryCustomizations[catName].subsubcategories)
                             .find(k => k.toLowerCase() === parentSubName.toLowerCase());
@@ -2521,6 +2543,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                     });
                     removeScopeKeys(buildScopeKey(catName, subName));
+                    queueOp({ t: 'subdel', cat: catName, de: subName });
                     if (categoryCustomizations[catName]) {
                         if (Array.isArray(categoryCustomizations[catName].subcategories)) {
                             categoryCustomizations[catName].subcategories = categoryCustomizations[catName].subcategories.filter(
@@ -2846,25 +2869,56 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (!newName) return;
 
+            const same = (x, y) => String(x || '').trim().toLowerCase() === String(y || '').trim().toLowerCase();
+            const uniq = arr => { const seen = new Set(); return arr.filter(v => { const k = String(v).trim().toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
+
+            // Se já existe outra categoria com esse nome (mesmo com maiúsculas diferentes), os atalhos entram nela
+            let target = newName;
+            const existingName = Object.keys(categoryCustomizations)
+                .concat(htmlFiles.map(i => (i.category || 'Geral').trim()))
+                .find(n => !same(n, oldName) && same(n, newName));
+            if (existingName) target = existingName;
+
+            const iconChanged = newIcon !== getCategoryIcon(oldName);
+
+            // Atalhos: troca a categoria sem diferenciar maiúsculas/minúsculas
             htmlFiles.forEach(item => {
-                if ((item.category || 'Geral').trim() === oldName) {
-                    item.category = newName;
-                }
+                if (same(item.category || 'Geral', oldName)) item.category = target;
             });
 
-            const oldCustom = categoryCustomizations[oldName];
-            const iconChanged = newIcon !== getCategoryIcon(oldName);
-            if (oldCustom && oldCustom.image && !iconChanged) {
-                categoryCustomizations[newName] = { ...oldCustom };
-            } else if (newIcon) {
-                categoryCustomizations[newName] = { ...(oldCustom || {}), icon: newIcon };
+            // Personalização (ícone, imagem, subcategorias, sub-subcategorias): junta a antiga com a do destino
+            const oldKeys = Object.keys(categoryCustomizations).filter(k => same(k, oldName));
+            let src = {};
+            oldKeys.forEach(k => { src = { ...src, ...(categoryCustomizations[k] || {}) }; });
+            const destKey = Object.keys(categoryCustomizations).find(k => !oldKeys.includes(k) && same(k, target));
+            const dest = destKey ? (categoryCustomizations[destKey] || {}) : {};
+            const merged = { ...src, ...dest };
+            if (Array.isArray(src.subcategories) || Array.isArray(dest.subcategories)) {
+                merged.subcategories = uniq([...(dest.subcategories || []), ...(src.subcategories || [])]);
             }
-            if (newName !== oldName) {
-                delete categoryCustomizations[oldName];
-                moveScopeKeys(oldName, newName);
+            if ((src.subsubcategories && typeof src.subsubcategories === 'object') || (dest.subsubcategories && typeof dest.subsubcategories === 'object')) {
+                const m = {};
+                [dest.subsubcategories || {}, src.subsubcategories || {}].forEach(map => {
+                    Object.keys(map).forEach(k => {
+                        const ex = Object.keys(m).find(x => same(x, k)) || k;
+                        m[ex] = uniq([...(m[ex] || []), ...(Array.isArray(map[k]) ? map[k] : [])]);
+                    });
+                });
+                merged.subsubcategories = m;
+            }
+            if (src.subcatCustom || dest.subcatCustom) merged.subcatCustom = { ...(src.subcatCustom || {}), ...(dest.subcatCustom || {}) };
+            if (newIcon && (iconChanged || !merged.icon)) merged.icon = newIcon;
+
+            oldKeys.forEach(k => { delete categoryCustomizations[k]; });
+            if (destKey) delete categoryCustomizations[destKey];
+            if (Object.keys(merged).length) categoryCustomizations[target] = merged;
+
+            if (oldName !== target) {
+                moveScopeKeys(oldName, target);
+                queueOp({ t: 'cat', de: oldName, para: target });
             }
 
-            if (currentCategory === oldName) currentCategory = newName;
+            if (same(currentCategory, oldName)) currentCategory = target;
             saveToStorage(true);
             closeEditCategoryModal();
             render();
@@ -2963,6 +3017,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
                 delete categoryCustomizations[catName];
                 removeScopeKeys(catName);
+                queueOp({ t: 'catdel', de: catName });
                 if (currentCategory === catName) {
                     currentCategory = 'all';
                     currentSubcategory = null;
