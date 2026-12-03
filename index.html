@@ -900,6 +900,32 @@ function normalizeUrl(value) {
         let pendingOps = (function () { try { return JSON.parse(localStorage.getItem('local_pending_ops') || '[]') || []; } catch (e) { return []; } })();
         function savePendingOps() { try { localStorage.setItem('local_pending_ops', JSON.stringify(pendingOps)); } catch (e) {} }
         function queueOp(op) { pendingOps.push(op); savePendingOps(); }
+
+        // Nomes de categorias que foram renomeadas ou excluídas. Uma categoria dessa lista que esteja SEM atalhos não volta
+        // a aparecer, mesmo que outro aparelho ainda a tenha guardado.
+        let deletedCategoryNames = (function () { try { return JSON.parse(localStorage.getItem('local_deleted_categories') || '[]') || []; } catch (e) { return []; } })();
+        function saveDeletedCategoryNames() { try { localStorage.setItem('local_deleted_categories', JSON.stringify(deletedCategoryNames.slice(-200))); } catch (e) {} }
+        function isCategoryDeleted(name) {
+            const k = String(name || '').trim().toLowerCase();
+            return !!k && deletedCategoryNames.some(n => String(n).trim().toLowerCase() === k);
+        }
+        function addDeletedCategoryName(name) {
+            name = String(name || '').trim();
+            if (!name || isCategoryDeleted(name)) return;
+            deletedCategoryNames.push(name);
+            if (deletedCategoryNames.length > 200) deletedCategoryNames = deletedCategoryNames.slice(-200);
+            saveDeletedCategoryNames();
+        }
+        function removeDeletedCategoryName(name) {
+            const k = String(name || '').trim().toLowerCase();
+            const before = deletedCategoryNames.length;
+            deletedCategoryNames = deletedCategoryNames.filter(n => String(n).trim().toLowerCase() !== k);
+            if (deletedCategoryNames.length !== before) saveDeletedCategoryNames();
+        }
+        function categoryHasItems(name) {
+            const k = String(name || '').trim().toLowerCase();
+            return htmlFiles.some(i => String(i.category || 'Geral').trim().toLowerCase() === k);
+        }
         let deletedShortcutIds = new Set();
         let deletedShortcutInfo = {}; // título/categoria dos excluídos, para o registro na aba Excluidos
         function rememberDeleted(it) {
@@ -1043,6 +1069,7 @@ async function shrinkBigIcons() {
                 const payload = JSON.stringify({ 
                     shortcuts: htmlFiles, 
                     ops: pendingOps.slice(0, opsSent),
+                    deletedCategories: deletedCategoryNames.slice(-200),
                     categories: categoryCustomizations,
                     deletedIds: Array.from(deletedShortcutIds),
                     deletedInfo: Object.values(deletedShortcutInfo),
@@ -1163,18 +1190,28 @@ async function shrinkBigIcons() {
                         }
                     }
 
+                    if (Array.isArray(data.deletedCategories)) {
+                        data.deletedCategories.forEach(n => { if (typeof n === 'string') addDeletedCategoryName(n); });
+                    }
+
                     if (data.categories && typeof data.categories === 'object') {
                         const mergedCategories = { ...(data.categories || {}) };
                         
                         Object.keys(categoryCustomizations).forEach(catKey => {
                             const targetCatKey = Object.keys(mergedCategories).find(k => k.trim().toLowerCase() === catKey.trim().toLowerCase()) || catKey;
                             
+                            // Categoria renomeada/excluída e sem atalhos: não volta (nem é reenviada)
+                            if (isCategoryDeleted(catKey) && !categoryHasItems(catKey)) return;
                             if (!mergedCategories[targetCatKey]) {
                                 mergedCategories[targetCatKey] = categoryCustomizations[catKey];
                                 needRepush = true;
                             }
                             // Categoria que existe na planilha: vale a versão da planilha (sem alterações locais pendentes),
                             // assim ícones e imagens trocados em outro dispositivo chegam aqui.
+                        });
+
+                        Object.keys(mergedCategories).forEach(k => {
+                            if (isCategoryDeleted(k) && !categoryHasItems(k)) delete mergedCategories[k];
                         });
 
                         const newCatStr = JSON.stringify(mergedCategories);
@@ -2917,6 +2954,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 moveScopeKeys(oldName, target);
                 queueOp({ t: 'cat', de: oldName, para: target });
             }
+            if (!same(oldName, target)) {
+                addDeletedCategoryName(oldName);
+                removeDeletedCategoryName(target);
+            }
 
             if (same(currentCategory, oldName)) currentCategory = target;
             saveToStorage(true);
@@ -3018,6 +3059,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 delete categoryCustomizations[catName];
                 removeScopeKeys(catName);
                 queueOp({ t: 'catdel', de: catName });
+                addDeletedCategoryName(catName);
                 if (currentCategory === catName) {
                     currentCategory = 'all';
                     currentSubcategory = null;
