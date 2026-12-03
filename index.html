@@ -267,7 +267,7 @@
         </div>
 
         <!-- Cabeçalho Categoria -->
-        <div class="flex items-center justify-between bg-white px-4 py-2 rounded-lg border border-gray-200/80 shadow-sm w-full">
+        <div id="categoryHeaderBar" class="flex items-center justify-between bg-white px-4 py-2 rounded-lg border border-gray-200/80 shadow-sm w-full shrink-0">
             <div class="flex flex-col gap-1 min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
                     <h2 id="currentCategoryTitle" class="font-semibold text-gray-800 text-xs md:text-base flex items-center gap-2 truncate">
@@ -3982,6 +3982,22 @@ applyTheme(document.documentElement.classList.contains('dark'));
         });
         document.addEventListener('click', closeMenu);
     });
+})();
+</script>
+<script>
+// No computador, o cabeçalho da categoria fica acima dos atalhos (ao lado do menu de categorias); no celular continua no topo
+(function () {
+    var mq = window.matchMedia('(min-width: 768px)');
+    function place() {
+        var bar = document.getElementById('categoryHeaderBar');
+        var main = document.querySelector('main');
+        var hdr = document.querySelector('header');
+        if (!bar || !main || !hdr) return;
+        if (mq.matches) { if (bar.parentNode !== main) main.insertBefore(bar, main.firstChild); }
+        else if (bar.parentNode !== hdr) { hdr.appendChild(bar); }
+    }
+    place();
+    if (mq.addEventListener) mq.addEventListener('change', place); else if (mq.addListener) mq.addListener(place);
 })();
 </script>
 </body>
