@@ -213,8 +213,8 @@
         </div>
 
         <!-- Linha de Pesquisa e Botões Mobile -->
-        <div class="flex items-center justify-between w-full gap-2">
-            <div class="hidden md:flex items-center gap-2 flex-1">
+        <div id="headerRow2" class="flex md:hidden items-center justify-between w-full gap-2">
+            <div id="desktopSearchBox" class="hidden md:flex items-center gap-2 flex-1">
                 <div class="relative w-full">
                     <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
                     <input type="text" id="searchInputDesktop" placeholder="Pesquisar atalhos..." 
@@ -3985,16 +3985,23 @@ applyTheme(document.documentElement.classList.contains('dark'));
 })();
 </script>
 <script>
-// No computador, o cabeçalho da categoria fica acima dos atalhos (ao lado do menu de categorias); no celular continua no topo
+// No computador, a pesquisa e o cabeçalho da categoria ficam acima dos atalhos (ao lado do menu de categorias); no celular continuam no topo
 (function () {
     var mq = window.matchMedia('(min-width: 768px)');
     function place() {
         var bar = document.getElementById('categoryHeaderBar');
+        var box = document.getElementById('desktopSearchBox');
         var main = document.querySelector('main');
         var hdr = document.querySelector('header');
+        var row2 = document.getElementById('headerRow2');
         if (!bar || !main || !hdr) return;
-        if (mq.matches) { if (bar.parentNode !== main) main.insertBefore(bar, main.firstChild); }
-        else if (bar.parentNode !== hdr) { hdr.appendChild(bar); }
+        if (mq.matches) {
+            if (bar.parentNode !== main) main.insertBefore(bar, main.firstChild);
+            if (box && box.parentNode !== main) { box.style.flex = '0 0 auto'; main.insertBefore(box, bar); }
+        } else {
+            if (box && row2 && box.parentNode !== row2) { box.style.flex = ''; row2.insertBefore(box, row2.firstChild); }
+            if (bar.parentNode !== hdr) hdr.appendChild(bar);
+        }
     }
     place();
     if (mq.addEventListener) mq.addEventListener('change', place); else if (mq.addListener) mq.addListener(place);
